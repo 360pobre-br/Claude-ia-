@@ -1,58 +1,64 @@
-name: Build Claude Xbox 360 XEX
+
+name: build
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/build.yml'
+  workflow_dispatch:
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
+  teste:
+    runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout app
+      - name: Baixar repositório
         uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Instalar ferramentas
         run: |
-          sudo apt update
-          sudo apt install -y build-essential bison flex texinfo \
-            libgmp-dev libmpfr-dev libmpc-dev curl xz-utils patch \
-            python3 cmake ninja-build git
+          sudo apt-get update
+          sudo apt-get install -y unzip make
 
-      - name: Checkout XSDK
-        uses: actions/checkout@v4
-        with:
-          repository: xenosworks/xsdk
-          path: xsdk
-
-      - name: Build XSDK toolchain
+      - name: Extrair projeto
         run: |
-          cd xsdk
-          PREFIX="$HOME/xsdk-gcc" WORK="$HOME/xsdk-gcc-work" JOBS=2 tools/toolchain/build.sh
+          set -e
 
-      - name: Build XSDK libraries
+          ZIP=$(find . -maxdepth 1 -type f -name 'claude360*.zip' -print -quit)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERRO: Nenhum arquivo claude360*.zip encontrado."
+            ls -la
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/extracted"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/extracted"
+
+          MAKEFILE=$(find "$RUNNER_TEMP/extracted" -type f -name Makefile -print -quit)
+
+          if [ -z "$MAKEFILE" ]; then
+            echo "ERRO: Makefile não encontrado dentro do ZIP."
+            find "$RUNNER_TEMP/extracted" -maxdepth 4 -type f
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$MAKEFILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Corrigir permissões dos scripts
         run: |
-          cd xsdk
-          make -j2
+          find "$PROJECT_DIR" -type f -name "*.sh" -exec chmod +x {} +
 
-      - name: Configure application
+      - name: Executar testes
         run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/xsdk/cmake/xsdk.cmake" \
-            -DXSDK_TOOLCHAIN="$HOME/xsdk-gcc" \
-            -DCMAKE_BUILD_TYPE=Release
+          set -e
+          cd "$PROJECT_DIR"
+          make test e2e shots
 
-      - name: Build XEX
-        run: cmake --build build
-
-      - name: Upload XEX
+      - name: Enviar telas 720p
         uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: ClaudeXbox-XEX
-          path: build/ClaudeXbox.xex
-          if-no-files-found: error
+          name: telas-720p
+          path: ${{ runner.temp }}/extracted/**/build/shots/*.bmp
+          if-no-files-found: warn
           
